@@ -1,13 +1,13 @@
 # tests_my_scripts
 
 Automated tests for the scripts in `my_scripts/` (Ruby, [minitest](https://github.com/minitest/minitest)).
-Currently covered: **`,mobile-review`** (`mobile_review/`). `,clean-filename` keeps its own harness,
+Currently covered: **`,mobile-review`** (`mobile_review/`) and **`,md-to-pdf`** (`md_to_pdf/`). `,clean-filename` keeps its own harness,
 `my_scripts/,clean-filename-tester`.
 
 ## Run
 
 ```bash
-tests_my_scripts/run                              # everything (~15 s)
+tests_my_scripts/run                              # everything (~30 s)
 tests_my_scripts/run mobile_review                # one script's suite
 tests_my_scripts/run mobile_review/unit           # one layer: fast (<1 s), no CLI runs
 tests_my_scripts/run mobile_review/e2e/commit_test.rb
@@ -24,6 +24,13 @@ are **skipped** when those are missing.
 tests_my_scripts/
 ├── run                          # runner (see above)
 ├── support/common.rb            # generic helpers for every suite: scratch dir, git, write, children, tool?
+├── md_to_pdf/
+│   ├── support.rb               # run_cli, converter (no constructor side effects), call (private method, quiet), media_box
+│   ├── unit/
+│   │   ├── rtl_test.rb              *.ar/.fa/.he/.ur.md detection, lang/dir + mirrored CSS, includes follow the top-level file
+│   │   └── page_layout_test.rb      diagram max-height per page size/margin, puppeteer format/margins, PDF-only HTML
+│   └── e2e/
+│       └── cli_test.rb              real PDFs (page size from the MediaBox), -o/-p/-m/-s, mermaid SVG, RTL, CLI errors
 └── mobile_review/               # one directory per script under test: <script name with _ instead of - >
     ├── support.rb               # script-specific helpers: run_cli, build_repo (fixture git repo), page_* readers
     ├── unit/                    # `load` the script and call its methods directly; fast

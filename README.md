@@ -62,7 +62,7 @@ decisions: [`MOBILE_REVIEW_PLAN.md`](MOBILE_REVIEW_PLAN.md).
 ## Tests
 
 ```bash
-tests_my_scripts/run                 # all suites, ~15 s
+tests_my_scripts/run                 # all suites, ~30 s
 tests_my_scripts/run mobile_review   # one script
 ```
 

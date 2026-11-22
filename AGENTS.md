@@ -26,7 +26,7 @@ Multi-OS (Linux primary — Pop!_OS/Debian/Ubuntu on Gnome — plus macOS).
 ├── my_scripts/                  # EXECUTABLE SCRIPTS — on $PATH via ~/bin/my_scripts/
 │   ├── ,md-to-html              #   Markdown→HTML (Mermaid/PlantUML diagrams; -i inline images, -m pre-render mermaid for offline use)
 │   ├── ,md-preview              #   Markdown preview in browser (via /tmp/md-previews/)
-│   ├── ,md-to-pdf               #   Markdown→PDF conversion
+│   ├── ,md-to-pdf               #   Markdown→PDF conversion (RTL for *.ar/.fa/.he/.ur.md)
 │   ├── ,mobile-review           #   send md/files/commit diffs to the tablet (~/Sync/Mobile/00_review, Syncthing)
 │   ├── lib/mobile-review/       #   its assets: diff-viewer.html template + Iosevka subset fonts (not scripts)
 │   ├── ,mise-global-exec        #   run a command on the global mise toolset (ignores project mise.toml)
@@ -151,10 +151,10 @@ Multi-OS (Linux primary — Pop!_OS/Debian/Ubuntu on Gnome — plus macOS).
 
 ### Tests (`tests_my_scripts/`) — read before changing a script
 
-Scripts that have a suite (currently `,mobile-review` → `tests_my_scripts/mobile_review/`; `,clean-filename` has its own `,clean-filename-tester`):
+Scripts that have a suite (currently `,mobile-review` → `tests_my_scripts/mobile_review/` and `,md-to-pdf` → `tests_my_scripts/md_to_pdf/`; `,clean-filename` has its own `,clean-filename-tester`):
 
 ```bash
-tests_my_scripts/run                     # all suites (~15 s)
+tests_my_scripts/run                     # all suites (~30 s)
 tests_my_scripts/run mobile_review       # one script; add /unit for the fast layer
 tests_my_scripts/run mobile_review -n /tig/
 ```
@@ -172,7 +172,7 @@ One command to get things onto the Android tablet for review. Writes `YYMMDDHHMM
 
 ### Markdown Pipeline
 
-The `,md-to-html` script is the most complex tool: supports GitLab-flavored markdown, Mermaid diagrams (rendered in-browser from a CDN by default; `-m/--prerender-mermaid` makes them inline SVG via mmdc for offline use), PlantUML (always inline SVG), `-i/--inline-images` (local images as base64 data URIs so the HTML can travel), YAML frontmatter stripping, standalone HTML or fragment mode (`-f`), custom output paths (`-o`/`-p`), `-s` dry run. `,md-to-pdf` subclasses it and shares the Mermaid pre-rendering. Preview via `,md-preview` saves to `/tmp/md-previews/`.
+The `,md-to-html` script is the most complex tool: supports GitLab-flavored markdown, Mermaid diagrams (rendered in-browser from a CDN by default; `-m/--prerender-mermaid` makes them inline SVG via mmdc for offline use), PlantUML (always inline SVG), `-i/--inline-images` (local images as base64 data URIs so the HTML can travel), YAML frontmatter stripping, standalone HTML or fragment mode (`-f`), custom output paths (`-o`/`-p`), `-s` dry run. `,md-to-pdf` subclasses it and shares the Mermaid pre-rendering; it renders `*.ar.md`/`.fa.md`/`.he.md`/`.ur.md` right to left (`dir="rtl"`, mirrored lists/blockquotes, code kept LTR; the top-level file's name decides). Preview via `,md-preview` saves to `/tmp/md-previews/`.
 
 Dependencies (ruby, node, `commonmarker`, mermaid-cli, PlantUML, diff2html-cli) are installed by `,__install_requirements.sh` if missing (never upgrades global ruby/node; always upgrades PlantUML and mermaid-cli; installs diff2html-cli only if missing), idempotent, Linux and macOS arm. `,md-to-html` and `,md-to-pdf` use the shebang `#!/usr/bin/env -S ,mise-global-exec ruby`, so they always run on the **global** mise install (never a project-local `mise.toml` such as ruby 2.7). Use the same shebang pattern (`node`, `python`, ...) for new scripts that need global tools.
 

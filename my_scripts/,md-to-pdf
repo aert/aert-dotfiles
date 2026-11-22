@@ -17,6 +17,10 @@
 # filesystem paths as part of loading, so relative `![](...)` links resolve correctly even
 # though rendering here goes through a Puppeteer tempfile HTML in a different directory (see
 # run_puppeteer_pdf below) — no need to inline images as base64.
+#
+# Right-to-left: a file named `*.ar.md` (also `.fa.md`, `.he.md`, `.ur.md`) renders with
+# `<html lang=".." dir="rtl">` and mirrored list/blockquote styles; code stays left to right.
+# The top-level file's name decides the direction of the whole PDF, includes included.
 
 load File.join(File.dirname(File.realpath(__FILE__)), ',md-to-html')
 
@@ -58,20 +62,43 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
   # Override: build PDF-specific HTML — no CDN, no body padding (puppeteer handles margins)
   def wrap_in_html_document(body_html, input_path)
     title = input_path.basename('.*').to_s.tr('_-', ' ').capitalize
+    lang = rtl_lang(input_path)
+    html_attrs = lang ? %(lang="#{lang}" dir="rtl") : 'lang="en"'
 
     <<~HTML
       <!DOCTYPE html>
-      <html lang="en">
+      <html #{html_attrs}>
       <head>
         <meta charset="UTF-8">
         <title>#{title}</title>
-        <style>#{html_styles(extra_css: "body { padding: 0; font-size: 11px; } #{code_wrap_css} #{diagram_fit_css}")}</style>
+        <style>#{html_styles(extra_css: "body { padding: 0; font-size: 11px; } #{code_wrap_css} #{diagram_fit_css} #{lang ? rtl_css : ''}")}</style>
       </head>
       <body>
         #{body_html}
       </body>
       </html>
     HTML
+  end
+
+  # Right-to-left languages, detected from the file name suffix before .md (guide.ar.md -> "ar").
+  # Includes are resolved before rendering, so the top-level file decides the direction of the whole PDF.
+  RTL_LANGS = %w[ar fa he ur].freeze
+
+  def rtl_lang(input_path)
+    lang = input_path.basename.to_s[/\.([a-z]{2})\.md\z/i, 1]&.downcase
+    lang if RTL_LANGS.include?(lang)
+  end
+
+  # The base styles are written for left-to-right text: mirror the side-specific ones,
+  # and keep code left to right (identifiers, paths and commands read LTR inside RTL text).
+  def rtl_css
+    <<~CSS
+      ul, ol { padding-left: 0; padding-right: 2em; }
+      blockquote { border-left: none; border-right: 0.25em solid #d0d7de; }
+      th, td { text-align: start; }
+      pre, pre code { direction: ltr; text-align: left; }
+      code { unicode-bidi: isolate; direction: ltr; }
+    CSS
   end
 
   # Long lines in code blocks (JSON examples) wrap instead of being clipped at the page edge

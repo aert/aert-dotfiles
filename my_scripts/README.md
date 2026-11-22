@@ -44,6 +44,12 @@ Markdown to PDF conversion (mermaid and PlantUML diagrams pre-rendered to SVG). 
 `-p/--page-size` (default A4), `-m/--margin MM`, `-s/--simulate`. It shares the Mermaid pre-rendering code
 with `,md-to-html -m` (the base class owns `render_mermaid_to_svg`).
 
+Right-to-left: a file named `*.ar.md` (also `.fa.md`, `.he.md`, `.ur.md`) renders right to left
+(`<html lang=".." dir="rtl">`, mirrored list/blockquote styles); code stays left to right. The top-level
+file's name decides the direction of the whole PDF, included files included.
+
+**Tests:** `tests_my_scripts/run md_to_pdf` (unit + end-to-end, ~12 s; PDF tests skipped without mmdc/puppeteer).
+
 ### `,mobile-review`
 Prepares something for review on the tablet and drops it into the Syncthing folder
 `~/Sync/Mobile/00_review` (override with `--dest` or `$MOBILE_REVIEW_DIR`; that folder is never created for
