@@ -104,4 +104,54 @@ class MdToPdfCliE2ETest < Minitest::Test
     assert_equal 1, r.status
     assert_includes r.err, 'invalid argument: -m wide'
   end
+
+  def test_e2e_css_footer_and_title_options
+    skip_without_puppeteer
+    md = write(tmp, 'a.md', "# A\n\n## B\n\nHello.\n")
+    css = write(tmp, 'x.css', 'body { color: #123456; }')
+    r = run_cli('--css', css.to_s, '--footer', 'Footer text', '--title', 'Doc', md.to_s)
+    assert r.ok?, r.err
+    assert pdf?(tmp + '/a.pdf')
+    assert_includes Pathname.new(tmp + '/a.pdf').binread, '/Outlines'
+  end
+
+  def test_e2e_cover_and_contents_with_page_numbers_from_front_matter
+    skip_without_puppeteer
+    md = write(tmp, 'doc.md', <<~MD)
+      ---
+      title: Big Spec
+      version: v9
+      cover: true
+      toc: 1
+      ---
+      # Alpha
+
+      text
+
+      <div class="page-break"></div>
+
+      # Beta
+
+      text
+    MD
+    r = run_cli(md.to_s)
+    assert r.ok?, r.err
+    out, = Open3.capture2('pdftotext', '-layout', tmp + '/doc.pdf', '-')
+    pages = out.split("\f")
+    assert_includes pages[0], 'Big Spec'
+    assert_match(/Alpha\s*\.*\s*3/, pages[1].gsub(/\s+/, ' '))
+    assert_match(/Beta\s*\.*\s*4/, pages[1].gsub(/\s+/, ' '))
+    assert_includes pages[2], 'Alpha'
+    assert_includes pages[3], 'Beta'
+    assert_includes pages[3], 'Big Spec · v9'
+  end
+
+  def test_e2e_no_raw_html_drops_html
+    skip_without_puppeteer
+    md = write(tmp, 'h.md', "# A\n\n<div>RAWTEXT</div>\n")
+    assert run_cli('--no-raw-html', md.to_s).ok?
+    out, = Open3.capture2('pdftotext', tmp + '/h.pdf', '-')
+    refute_includes out, 'RAWTEXT'
+  end
 end
+

@@ -44,6 +44,36 @@ Markdown to PDF conversion (mermaid and PlantUML diagrams pre-rendered to SVG). 
 `-p/--page-size` (default A4), `-m/--margin MM`, `-s/--simulate`. It shares the Mermaid pre-rendering code
 with `,md-to-html -m` (the base class owns `render_mermaid_to_svg`).
 
+Default look: IBM Plex Sans (`apt install fonts-ibm-plex`; falls back to Inter, Noto Sans, Arial), a navy
+accent, dense tables (Condensed cut, header row repeated on each page, rows never split, IDs and codes never
+wrapped, narrow tables at their natural width), a footer with title · version · date and "page / total", and
+PDF bookmarks from the headings. `--plain` gives the older GitHub look. Raw HTML in the Markdown is rendered
+(`--no-raw-html` for untrusted input). Other options: `--css FILE` (repeatable, applied after the theme; override
+`--accent`, `--accent2`, fonts), `--footer TEXT` / `--no-footer`, `--title`, `--no-outline`.
+
+**Cover page and contents (for agents writing documents):** put YAML front matter at the top of the file:
+
+```yaml
+---
+title: Field Guide
+subtitle: Operations handbook
+organization: Example Co
+version: v1.2
+date: 2026-12-07
+status: Approved
+author: Ops team
+meta: { Build: a1b2c3d }      # extra cover rows
+note: Confidential.           # small print at the bottom of the cover
+cover: true                   # cover page from the fields above
+toc: 2                        # contents of h1 and h2 with page numbers (true = 2, 1 = h1 only)
+---
+```
+
+The contents gets real page numbers (the PDF is rendered twice; needs `pdftotext` from poppler-utils).
+`<div class="page-break"></div>` starts a new page, `<span class="nw">…</span>` keeps text on one line. For a
+custom contents (groups, notes per entry), write it in raw HTML with the same classes (`toc`, `toc-part`,
+`toc-l1`/`toc-l2`, `n`, `rel`, `lead`, `pg`, `toc-sec`): the script's header has an example.
+
 Right-to-left: a file named `*.ar.md` (also `.fa.md`, `.he.md`, `.ur.md`) renders right to left
 (`<html lang=".." dir="rtl">`, mirrored list/blockquote styles); code stays left to right. The top-level
 file's name decides the direction of the whole PDF, included files included.

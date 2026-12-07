@@ -75,7 +75,8 @@ class MarkdownToHtmlConverter
   MERMAID_CDN_URL = 'https://cdn.jsdelivr.net/npm/mermaid@12.2.0/dist/mermaid.esm.min.mjs'
 
   def initialize(input_paths:, output_dir: nil, output_path: nil, standalone: true, simulate: false, inline_images: false,
-                 prerender_mermaid: false)
+                 prerender_mermaid: false, raw_html: false)
+    @raw_html = raw_html
     @inline_images = inline_images
     @prerender_mermaid = prerender_mermaid
     @input_paths = validate_inputs(input_paths)
@@ -209,7 +210,9 @@ class MarkdownToHtmlConverter
 
   def render_markdown_to_html(markdown)
     markdown = markdown.sub(/\A---\s*\n.*?\n---\s*\n/m, '')
-    html = Commonmarker.to_html(markdown, plugins: { syntax_highlighter: { theme: 'InspiredGitHub' } })
+    # Raw HTML in the Markdown (page breaks, styled blocks) is dropped unless --raw-html: only for trusted input.
+    html = Commonmarker.to_html(markdown, options: { render: { unsafe: @raw_html == true } },
+                                          plugins: { syntax_highlighter: { theme: 'InspiredGitHub' } })
     html = process_mermaid(html)
     process_plantuml(html)
   end
@@ -554,6 +557,9 @@ def parse_options
       options[:standalone] = !fragment
     end
 
+    opts.on('--raw-html', 'Render raw HTML in the Markdown (dropped by default; trusted input only)') do
+      options[:raw_html] = true
+    end
     opts.on('-i', '--inline-images', 'Embed local images as base64 data: URIs (self-contained HTML)') do
       options[:inline_images] = true
     end
@@ -598,7 +604,8 @@ def main
       standalone: options[:standalone],
       simulate: options[:simulate],
       inline_images: options[:inline_images] || false,
-      prerender_mermaid: options[:prerender_mermaid] || false
+      prerender_mermaid: options[:prerender_mermaid] || false,
+      raw_html: options[:raw_html] || false
     )
 
     converter.convert_all

@@ -21,11 +21,61 @@
 # Right-to-left: a file named `*.ar.md` (also `.fa.md`, `.he.md`, `.ur.md`) renders with
 # `<html lang=".." dir="rtl">` and mirrored list/blockquote styles; code stays left to right.
 # The top-level file's name decides the direction of the whole PDF, includes included.
+#
+# Default look ("theme"): IBM Plex Sans (falls back to Inter, Noto Sans, Segoe UI, Roboto, Arial;
+# install with `apt install fonts-ibm-plex` for the intended look), a navy accent colour, dense
+# tables in the Condensed cut with a dark header row repeated on each page, rows that never split
+# across pages, short cells (IDs, codes, dates) that never wrap, and narrow tables that keep their
+# natural width. Every page gets a footer (document title, version, date on the left, "page / total"
+# on the right) and the PDF gets bookmarks from the headings. --plain gives the older GitHub look
+# with no footer.
+#
+# Making a presentable document (hints for people and agents writing the Markdown):
+#
+# 1. Cover page and contents from YAML front matter at the very top of the top-level file:
+#
+#      ---
+#      title: Peerless HR
+#      subtitle: Software Requirements Specification
+#      organization: PeerlessTech
+#      version: Draft v0.3
+#      date: 2026-12-07
+#      status: For validation
+#      author: Business analysis team
+#      meta: { Content: 25 chapters, Build: a1b2c3d }   # extra cover rows, in order
+#      note: Confidential. For the project team.         # small print at the bottom of the cover
+#      cover: true                                       # a cover page from the fields above
+#      toc: 2                                            # contents of h1 and h2 (true = 2; 1 = h1 only)
+#      toc_title: Contents
+#      footer: Peerless HR SRS · Draft v0.3              # default: title · version · date
+#      ---
+#
+#    The contents lists the headings with dotted leaders and real page numbers: the PDF is rendered
+#    twice and the page of each heading is read back with pdftotext (poppler-utils; without it the
+#    contents has no page numbers). Headings stay in order, so repeated titles ("Scope" in every
+#    chapter) are found in the right place.
+#
+# 2. Layout in raw HTML (rendered by default; --no-raw-html drops it for untrusted input):
+#    `<div class="page-break"></div>` starts a new page (for example before each chapter);
+#    `<span class="nw">…</span>` keeps text on one line. A custom contents (groups, notes per
+#    entry) can be written by hand with the same classes the generated one uses:
+#      <nav class="toc"><h2>Contents</h2>
+#      <div class="toc-part">Part I</div>
+#      <div class="toc-l1"><span class="n">1</span><a href="#1-introduction">Introduction</a>
+#        <span class="rel">MVP 22</span><span class="lead"></span><span class="pg">4</span></div>
+#      <div class="toc-sec"><a href="#11-purpose">1.1 Purpose</a> · …</div></nav>
+#    (heading anchors: lower case, punctuation removed, spaces as hyphens: "1.1 Purpose" → #11-purpose).
+#
+# 3. Colours and fonts: --css FILE (repeatable) is applied after the theme; override its variables,
+#    e.g. `:root { --accent: #7a1f3d; --accent2: #b03060; }` or `body { font-family: Inter; }`.
+#    --footer TEXT, --no-footer and --title (PDF metadata) override the front matter.
 
 load File.join(File.dirname(File.realpath(__FILE__)), ',md-to-html')
 
 require 'tempfile'
 require 'open3'
+require 'yaml'
+require 'date'
 
 #-- MarkdownToPdfConverter -------------------------------------------------
 
@@ -39,16 +89,147 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
     'TABLOID' => 431.8, 'LEDGER' => 279.4
   }.freeze
 
-  def initialize(input_paths:, output_dir: nil, simulate: false, page_size: 'A4', margin: 10)
+  # footer: nil = automatic (front matter `footer`, else title · version · date), false = none, or a text.
+  def initialize(input_paths:, output_dir: nil, simulate: false, page_size: 'A4', margin: 10,
+                 css_files: [], footer: nil, title: nil, outline: true, raw_html: true, plain: false)
     @page_size = page_size
     @margin = margin
-    super(input_paths: input_paths, output_dir: output_dir, standalone: true, simulate: simulate)
+    @extra_css = css_files.map { |f| File.read(f) }.join("\n")
+    @footer = footer
+    @doc_title = title
+    @outline = outline
+    @plain = plain
+    super(input_paths: input_paths, output_dir: output_dir, standalone: true, simulate: simulate, raw_html: raw_html)
     say "Page: #{page_size}, Margin: #{margin}mm", subitem: true
     say "Mermaid: #{mmdc_available? ? 'mmdc found — pre-rendering to SVG' : 'mmdc not found — diagrams shown as code'}", subitem: true
     say "PDF engine: puppeteer (#{puppeteer_path || 'not found — will fail'})", subitem: true
   end
 
+  # Override: front matter (cover page, contents, footer, title) and table polish on top of the HTML.
+  def render_file_to_html(input_path)
+    markdown = load_and_process(input_path)
+    @meta = front_matter(markdown)
+    body = render_markdown_to_html(markdown)
+    body = polish_tables(body) unless @plain
+    depth = toc_depth(@meta['toc'])
+    @toc = depth ? toc_entries(body, depth) : nil
+    @doc = [input_path, body]
+    assemble(nil)
+  end
+
   private
+
+  # The whole HTML document; `pages` maps contents entries to page numbers (nil on the first pass).
+  def assemble(pages)
+    input_path, body = @doc
+    front = (@meta['cover'] ? cover_html : '') + (@toc ? toc_html(pages) : '')
+    wrap_in_html_document(front + body, input_path)
+  end
+
+  FRONT_MATTER_RE = /\A---\s*\n(.*?)\n---\s*\n/m.freeze
+
+  def front_matter(markdown)
+    m = markdown.match(FRONT_MATTER_RE)
+    data = m ? YAML.safe_load(m[1], permitted_classes: [Date]) : {}
+    data.is_a?(Hash) ? data.transform_keys(&:to_s) : {}
+  rescue Psych::Exception => e
+    say("Front matter ignored: #{e.message}", subitem: true, error: true)
+    {}
+  end
+
+  def toc_depth(value)
+    return nil if value.nil? || value == false
+
+    value == true ? 2 : value.to_i.clamp(1, 6)
+  end
+
+  def esc(text)
+    text.to_s.gsub('&', '&amp;').gsub('<', '&lt;').gsub('>', '&gt;').gsub('"', '&quot;')
+  end
+
+  def doc_title
+    @doc_title || @meta&.dig('title')&.to_s
+  end
+
+  def cover_html
+    m = @meta
+    rows = { 'Version' => m['version'], 'Date' => m['date'], 'Status' => m['status'], 'Author' => m['author'] }
+    rows.merge!((m['meta'] || {}).to_h.transform_keys(&:to_s))
+    rows = rows.reject { |_, v| v.nil? || v.to_s.empty? }
+    table = rows.map { |k, v| "<tr><td>#{esc(k)}</td><td>#{esc(v)}</td></tr>" }.join
+    <<~HTML
+      <section class="cover"><div>
+      <div class="cover-band"></div>
+      #{"<div class=\"cover-org\">#{esc(m['organization'])}</div>" if m['organization']}
+      <div class="cover-main">
+      <div class="cover-product">#{esc(m['title'])}</div>
+      #{"<div class=\"cover-title\">#{esc(m['subtitle'])}</div>" if m['subtitle']}
+      #{"<div class=\"cover-sub\">#{esc(m['description'])}</div>" if m['description']}
+      #{"<div class=\"cover-rule\"></div><table class=\"meta\">#{table}</table>" unless rows.empty?}
+      </div></div>
+      #{"<div class=\"cover-foot\">#{esc(m['note'])}</div>" if m['note']}
+      </section>
+    HTML
+  end
+
+  HEADING_RE = %r{<h([1-6]) id="([^"]+)"[^>]*>(.*?)</h\1>}m.freeze
+
+  # [level, anchor, text] for every heading down to `depth`, in document order.
+  def toc_entries(body, depth)
+    body.scan(HEADING_RE).filter_map do |level, id, inner|
+      text = decode_html_entities(inner.gsub(/<[^>]+>/, '')).strip
+      [level.to_i, id, text] if level.to_i <= depth && !text.empty?
+    end
+  end
+
+  TOC_END = 'MDPDF-TOC-END'
+
+  def toc_html(pages)
+    numbers = pages || (pdftotext? ? Hash.new('000') : {})
+    items = @toc.each_with_index.map do |(level, id, text), i|
+      %(<div class="toc-l#{level}"><a href="##{id}">#{esc(text)}</a><span class="lead"></span><span class="pg">#{numbers[i]}</span></div>)
+    end
+    marker = pages ? '' : %(<span class="toc-end">#{TOC_END}</span>)
+    %(<nav class="toc toc-page"><h2 class="toc-title">#{esc(@meta['toc_title'] || 'Contents')}</h2>#{items.join}#{marker}</nav>\n)
+  end
+
+  def pdftotext?
+    @pdftotext = system('command -v pdftotext >/dev/null 2>&1') if @pdftotext.nil?
+    @pdftotext
+  end
+
+  # Page of each contents entry in a rendered PDF: headings are searched in order after the contents
+  # (marked by TOC_END), so a title used many times is found at the right occurrence.
+  def find_pages(pdf_path)
+    out, status = Open3.capture2('pdftotext', pdf_path.to_s, '-')
+    return nil unless status.success?
+
+    page_numbers(out.split("\f"))
+  end
+
+  def page_numbers(page_texts)
+    texts = page_texts.map { |t| t.gsub(/\s+/, ' ') }
+    pos = (texts.index { |t| t.include?(TOC_END) } || 0) + 1
+    @toc.each_with_index.with_object({}) do |((_, _, text), i), pages|
+      needle = text.gsub(/\s+/, ' ')
+      found = (pos...texts.size).find { |k| texts[k].include?(needle) }
+      next unless found
+
+      pos = found
+      pages[i] = found + 1
+    end
+  end
+
+  # Short cells (IDs, codes, dates, numbers) never wrap; tables whose rows are all short keep their
+  # natural width instead of stretching across the page.
+  def polish_tables(html)
+    html = html.gsub(%r{<td((?: align="\w+")?)>([^<\s]{1,18})</td>}) { %(<td#{Regexp.last_match(1)} class="nw">#{Regexp.last_match(2)}</td>) }
+    html.gsub(%r{<table>(.*?)</table>}m) do
+      inner = Regexp.last_match(1)
+      longest = inner.scan(%r{<tr>(.*?)</tr>}m).map { |(row)| row.gsub(/<[^>]+>/, ' ').squeeze(' ').strip.length }.max || 0
+      longest < 80 ? %(<table class="narrow">#{inner}</table>) : %(<table>#{inner}</table>)
+    end
+  end
 
   # Override: pre-render mermaid blocks to inline SVG instead of CDN JS
   def process_mermaid(html)
@@ -61,7 +242,7 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
 
   # Override: build PDF-specific HTML — no CDN, no body padding (puppeteer handles margins)
   def wrap_in_html_document(body_html, input_path)
-    title = input_path.basename('.*').to_s.tr('_-', ' ').capitalize
+    title = esc(doc_title || input_path.basename('.*').to_s.tr('_-', ' ').capitalize)
     lang = rtl_lang(input_path)
     html_attrs = lang ? %(lang="#{lang}" dir="rtl") : 'lang="en"'
 
@@ -71,13 +252,90 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
       <head>
         <meta charset="UTF-8">
         <title>#{title}</title>
-        <style>#{html_styles(extra_css: "body { padding: 0; font-size: 11px; } #{code_wrap_css} #{diagram_fit_css} #{lang ? rtl_css : ''}")}</style>
+        <style>#{html_styles(extra_css: "body { padding: 0; font-size: 11px; } #{code_wrap_css} #{diagram_fit_css} #{@plain ? '' : theme_css} #{lang ? rtl_css : ''} #{@extra_css}")}</style>
       </head>
       <body>
         #{body_html}
       </body>
       </html>
     HTML
+  end
+
+  SANS = "'IBM Plex Sans', 'Inter', 'Noto Sans', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'IBM Plex Sans Arabic', 'Noto Sans Arabic', sans-serif"
+  CONDENSED = "'IBM Plex Sans Condensed', #{SANS}".freeze
+
+  # The default look (see the header). Variables can be overridden with --css.
+  def theme_css
+    <<~CSS
+      :root { --ink: #1f2328; --accent: #0b3d5c; --accent2: #1f6f9f; --tint: #eef4f8; --rule: #d8dee4; --muted: #57606a; }
+      body { font-family: #{SANS}; font-size: 10.5px; line-height: 1.45; color: var(--ink); }
+      code, pre { font-family: 'IBM Plex Mono', 'Fira Mono', ui-monospace, monospace; }
+      code { font-size: 88%; padding: 0.05em 0.3em; border-radius: 3px; }
+      a { color: var(--accent2); }
+      h1, h2, h3, h4, h5 { break-after: avoid; page-break-after: avoid; color: var(--accent); }
+      h1 { font-size: 21px; font-weight: 600; margin: 0 0 10px; padding-bottom: 5px; border-bottom: 2px solid var(--accent); }
+      h2 { font-size: 14.5px; font-weight: 600; margin: 18px 0 7px; padding-bottom: 2px; border-bottom: 1px solid #c9d6df; }
+      h3 { font-size: 12.5px; font-weight: 600; margin: 14px 0 5px; color: var(--accent2); }
+      h4 { font-size: 11px; font-weight: 600; margin: 12px 0 4px; padding: 3px 8px; background: var(--tint);
+           border-left: 3px solid var(--accent2); color: var(--ink); }
+      p { margin: 0 0 6px; }
+      ul, ol { margin: 0 0 6px; padding-left: 1.4em; }
+      li, li + li { margin-top: 1px; }
+      blockquote { margin: 0 0 10px; padding: 5px 10px; color: var(--ink); background: #f6f8fa;
+                   border-left: 3px solid var(--accent2); font-size: 10px; }
+      blockquote p { margin: 0 0 2px; }
+      table { font-family: #{CONDENSED}; font-size: 9.6px; line-height: 1.35; margin: 4px 0 10px; width: 100%; }
+      table.narrow { width: auto; min-width: 45%; }
+      table th { background: var(--accent); color: #fff; font-weight: 600; padding: 3px 6px; border: none;
+                 text-align: left; vertical-align: bottom; }
+      table td { padding: 2.5px 6px; border: none; border-bottom: 0.5px solid var(--rule); vertical-align: top; }
+      table tr { border: none; break-inside: avoid; page-break-inside: avoid; }
+      table tr:nth-child(2n) { background: #f6f8fa; }
+      thead { display: table-header-group; }
+      table code { font-size: 92%; background: none; padding: 0; }
+      .nw { white-space: nowrap; }
+      .page-break { break-before: page; page-break-before: always; }
+      .plantuml, .mermaid { margin: 6px 0; }
+
+      .cover { height: #{cover_height_mm}mm; display: flex; flex-direction: column; justify-content: space-between;
+               break-after: page; page-break-after: always; }
+      .cover-band { height: 10mm; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+      .cover-org { font-size: 12px; letter-spacing: 0.25em; text-transform: uppercase; color: var(--muted); margin-top: 6mm; }
+      .cover-main { margin-top: 55mm; }
+      .cover-product { font-size: 44px; font-weight: 700; color: var(--accent); line-height: 1.1; }
+      .cover-title { font-size: 24px; font-weight: 300; margin-top: 4px; }
+      .cover-sub { font-size: 12px; color: var(--muted); margin-top: 14px; max-width: 135mm; }
+      .cover-rule { width: 40mm; height: 3px; background: var(--accent2); margin: 12mm 0 8mm; }
+      .cover table.meta { width: auto; min-width: 0; font-family: #{SANS}; font-size: 11px; margin: 0; }
+      .cover table.meta tr, .cover table.meta td { border: none; background: none; }
+      .cover table.meta td { padding: 2px 14px 2px 0; }
+      .cover table.meta td:first-child { color: var(--muted); text-transform: uppercase; font-size: 9px; letter-spacing: 0.1em; padding-top: 4px; }
+      .cover-foot { font-size: 9px; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 6px; }
+
+      .toc { margin-top: 14px; }
+      .toc-page { break-after: page; page-break-after: always; margin-top: 0; }
+      .toc h2 { margin-top: 0; }
+      .toc a { color: var(--ink); text-decoration: none; }
+      .toc-part { margin: 11px 0 3px; padding: 3px 0; font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em;
+                  text-transform: uppercase; color: var(--accent); border-bottom: 1px solid #c9d6df; }
+      .toc-l1, .toc-l2, .toc-l3, .toc-l4 { display: flex; align-items: baseline; break-inside: avoid; }
+      .toc-l1 { margin-top: 5px; font-size: 11px; font-weight: 600; }
+      .toc-l2 { margin: 1px 0 0 16px; font-size: 10px; }
+      .toc-l3, .toc-l4 { margin: 0 0 0 32px; font-size: 9.5px; color: var(--muted); }
+      .toc .n { width: 22px; flex: none; color: var(--accent2); }
+      .toc .rel { margin-left: 8px; font-size: 8.5px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+      .toc .lead { flex: 1; border-bottom: 1px dotted #b7c2cc; margin: 0 6px; transform: translateY(-3px); }
+      .toc .pg { flex: none; min-width: 22px; text-align: right; }
+      .toc-sec { margin: 1px 0 0 22px; font-size: 8.6px; line-height: 1.4; color: var(--muted); }
+      .toc-sec a { color: var(--muted); }
+      .toc-end { position: absolute; font-size: 1px; color: #fff; }
+    CSS
+  end
+
+  # Printable height minus the footer room, so the cover is exactly one page.
+  def cover_height_mm
+    page = PAGE_HEIGHTS_MM[@page_size.to_s.upcase] || 297
+    (page - 2 * @margin - (footer_text ? 6 : 0) - 6).round
   end
 
   # Right-to-left languages, detected from the file name suffix before .md (guide.ar.md -> "ar").
@@ -148,6 +406,10 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
 
   def write_output(content, output_path)
     run_puppeteer_pdf(content, output_path.to_s)
+    return unless @toc&.any? && pdftotext?
+
+    pages = find_pages(output_path)
+    run_puppeteer_pdf(assemble(pages), output_path.to_s) if pages
   end
 
   def puppeteer_path
@@ -191,6 +453,28 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
     end
   end
 
+  # Footer: the text on the left, "page / total" on the right, in the page margin. Chrome renders
+  # header and footer templates with a default font size of 0, so sizes are explicit.
+  def footer_text
+    return nil if @footer == false || (@plain && @footer.nil?)
+    return @footer if @footer.is_a?(String)
+
+    meta = @meta || {}
+    (meta['footer'] || [doc_title, meta['version'], meta['date']].compact.map(&:to_s).reject(&:empty?).join(' · ')).to_s
+  end
+
+  def footer_template
+    return '<span></span>' unless footer_text
+
+    text = esc(footer_text)
+    <<~HTML.delete("\n")
+      <div style="width:100%; margin:0 #{@margin}mm; font-size:7.5px; color:#6e7781;
+        font-family:'IBM Plex Sans','Inter','Helvetica Neue',Arial,sans-serif;
+        display:flex; justify-content:space-between; border-top:0.5px solid #d0d7de; padding-top:4px;">
+      <span>#{text}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>
+    HTML
+  end
+
   def puppeteer_js(html_path, pdf_path)
     <<~JS
       'use strict';
@@ -202,17 +486,23 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
         });
         try {
           const page = await browser.newPage();
-          await page.goto('file://#{html_path}', { waitUntil: 'networkidle0', timeout: 30000 });
+          await page.goto('file://#{html_path}', { waitUntil: 'networkidle0', timeout: 120000 });
           await page.pdf({
             path: #{pdf_path.inspect},
             format: #{@page_size.inspect},
             margin: {
               top:    '#{@margin}mm',
-              bottom: '#{@margin}mm',
+              bottom: '#{footer_text ? @margin + 6 : @margin}mm',
               left:   '#{@margin}mm',
               right:  '#{@margin}mm'
             },
-            printBackground: true
+            printBackground: true,
+            outline: #{@outline != false},
+            tagged: #{@outline != false},
+            timeout: 0,
+            displayHeaderFooter: #{!footer_text.nil?},
+            headerTemplate: '<span></span>',
+            footerTemplate: #{footer_template.inspect}
           });
         } finally {
           await browser.close();
@@ -225,7 +515,8 @@ end
 #-- CLI --------------------------------------------------------------------
 
 def parse_options
-  options = { simulate: false, output_dir: nil, page_size: 'A4', margin: 10 }
+  options = { simulate: false, output_dir: nil, page_size: 'A4', margin: 10, css_files: [], footer: nil,
+              title: nil, outline: true, raw_html: true, plain: false }
 
   parser = OptionParser.new do |opts|
     opts.banner = "Usage: #{File.basename($PROGRAM_NAME)} [options] <markdown-files...>"
@@ -244,6 +535,27 @@ def parse_options
       options[:margin] = mm
     end
 
+    opts.on('--css FILE', 'Append a stylesheet (repeatable)') do |file|
+      options[:css_files] << file
+    end
+    opts.on('--footer TEXT', 'Footer text (default: title · version · date), page numbers on the right') do |text|
+      options[:footer] = text
+    end
+    opts.on('--no-footer', 'No footer and no page numbers') do
+      options[:footer] = false
+    end
+    opts.on('--plain', 'Older GitHub-like look, no footer unless --footer') do
+      options[:plain] = true
+    end
+    opts.on('--title TITLE', 'PDF title (default: front matter title, else the file name)') do |title|
+      options[:title] = title
+    end
+    opts.on('--[no-]raw-html', 'Render raw HTML in the Markdown (default; --no-raw-html for untrusted input)') do |v|
+      options[:raw_html] = v
+    end
+    opts.on('--no-outline', 'No PDF bookmarks') do
+      options[:outline] = false
+    end
     opts.on('-s', '--simulate', 'Simulate only (no PDF generation)') do
       options[:simulate] = true
     end
@@ -278,7 +590,13 @@ def main
       output_dir: options[:output_dir],
       simulate: options[:simulate],
       page_size: options[:page_size],
-      margin: options[:margin]
+      margin: options[:margin],
+      css_files: options[:css_files],
+      footer: options[:footer],
+      title: options[:title],
+      outline: options[:outline],
+      raw_html: options[:raw_html],
+      plain: options[:plain]
     )
 
     converter.convert_all
