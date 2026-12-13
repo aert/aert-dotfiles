@@ -378,8 +378,11 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
   #   height:auto}`), which scales the whole box down uniformly regardless of what fixed
   #   width/height/preserveAspectRatio the source tool baked in — safe for both diagram types.
   # - !important beats the inline width/height/max-width styles both mmdc and plantuml bake in
-  # A few mm are reserved for the wrapper's 1em vertical margins (html_styles),
-  # so the whole block fits on a single printable page.
+  # A few mm are reserved for the wrapper's 1em vertical margins (html_styles), and HEADING_ROOM_MM more for
+  # the heading and intro line that usually sit just above a diagram: a diagram as tall as the whole page
+  # cannot share it with its heading, so it moved to the next page and left the heading alone on a
+  # blank page (break-after: avoid on headings cannot help when the next block does not fit).
+  HEADING_ROOM_MM = 26
   def diagram_fit_css
     page_height_mm = PAGE_HEIGHTS_MM[@page_size.upcase]
     if page_height_mm.nil?
@@ -390,7 +393,7 @@ class MarkdownToPdfConverter < MarkdownToHtmlConverter
       CSS
     end
 
-    svg_max_mm = [page_height_mm - 2 * @margin - 6, 20].max
+    svg_max_mm = [page_height_mm - 2 * @margin - 6 - HEADING_ROOM_MM, 20].max
     <<~CSS
       .mermaid, .plantuml { break-inside: avoid; page-break-inside: avoid; }
       .mermaid svg, .plantuml svg {

@@ -9,16 +9,16 @@ class MdToPdfPageLayoutTest < Minitest::Test
   def css(**opts) = call(converter(**opts), :diagram_fit_css)
 
   def test_unit_diagrams_are_capped_to_the_printable_page_height
-    # A4: 297mm - 2 * 10mm margin - 6mm reserved for the wrapper's margins
-    assert_includes css(page_size: 'A4', margin: 10), 'max-height: 271mm !important'
-    assert_includes css(page_size: 'A4', margin: 20), 'max-height: 251mm !important'
+    # A4: 297mm - 2 * 10mm margin - 6mm reserved for the wrapper's margins - 26mm for a heading and intro line above
+    assert_includes css(page_size: 'A4', margin: 10), 'max-height: 245mm !important'
+    assert_includes css(page_size: 'A4', margin: 20), 'max-height: 225mm !important'
   end
 
   def test_unit_page_size_lookup_is_case_insensitive
-    # 279.4 - 20 - 6; float arithmetic, so the CSS says 253.39999999999998mm (harmless for the browser)
+    # 279.4 - 20 - 6 - 26; float arithmetic, so the CSS may say 227.39999999999998mm (harmless for the browser)
     max = css(page_size: 'letter', margin: 10)[/max-height: ([\d.]+)mm !important/, 1]
     refute_nil max
-    assert_in_delta 253.4, max.to_f, 0.001
+    assert_in_delta 227.4, max.to_f, 0.001
   end
 
   def test_unit_diagram_height_never_drops_below_20mm_with_huge_margins
