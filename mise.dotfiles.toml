@@ -20,6 +20,7 @@
 # ── AI / CLI tools
 "~/.config/opencode.jsonc" = { source = "user-config/opencode.jsonc" }
 "~/.claude/statusline-command.sh" = { source = "user-config/claude/statusline-command.sh" }
+"~/.omp/agent/config.yml" = { source = "user-config/omp/config.yml" }
 "~/.config/mise/config.toml" = { source = "mise.toml" }
 
 # ── Scripts on PATH
