@@ -16,7 +16,8 @@ usage = "latest"
 uv = "0.13.8"
 "npm:diff2html-cli" = "latest"
 glab = "latest"
-opencode = "latest"
+opencode = "2.6.4"
+"github:eugenioenko/ttt" = "latest"
 
 [settings]
 idiomatic_version_file_enable_tools = []
