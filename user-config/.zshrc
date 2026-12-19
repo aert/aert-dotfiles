@@ -38,7 +38,6 @@ export EDITOR="nvim"
 export BAT_THEME="zenburn"
 export XZ_OPT='-T0 -9'
 export P_REVIEW="$HOME/Sync/Mobile/00_review"
-export CLAUDE_CODE_MAX_OUTPUT_TOKENS=64000
 
 [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
 export FZF_DEFAULT_COMMAND="rg --files --hidden --glob '!.git'"
